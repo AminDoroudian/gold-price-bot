@@ -5,8 +5,12 @@ Uses a health check endpoint to prevent sleeping + polling for Telegram updates.
 """
 import os
 import asyncio
+import logging
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger = logging.getLogger(__name__)
 
 from telegram import Update
 from telegram.constants import ParseMode
@@ -112,6 +116,7 @@ async def cmd_chatid(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def post_gold18(context: ContextTypes.DEFAULT_TYPE):
     if not should_auto_post():
+        logger.info("Auto-post skipped (not time yet)")
         return
     loop = asyncio.get_running_loop()
     text = await loop.run_in_executor(None, build_gold18_message)
@@ -119,14 +124,15 @@ async def post_gold18(context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(
             chat_id=context.job.chat_id, text=text, parse_mode=ParseMode.HTML,
         )
+        logger.info("Auto-post sent to %s", context.job.chat_id)
     except Exception as exc:
-        print(f"Auto-post failed: {exc}")
+        logger.error("Auto-post failed: %s", exc)
 
 
 def main():
     # Start health check server in background thread
     threading.Thread(target=start_health_server, daemon=True).start()
-    print(f"Health check server started on port {PORT}")
+    logger.info("Health check server started on port %s", PORT)
 
     # Start Telegram bot
     app = Application.builder().token(TELEGRAM_TOKEN).build()
@@ -135,7 +141,9 @@ def main():
     app.add_handler(CommandHandler("usdt", cmd_usdt))
     app.add_handler(CommandHandler("chatid", cmd_chatid))
 
-    if AUTO_POST_INTERVAL_MIN > 0:
+    logger.info("Job queue available: %s", app.job_queue is not None)
+
+    if AUTO_POST_INTERVAL_MIN > 0 and app.job_queue is not None:
         app.job_queue.run_repeating(
             post_gold18,
             interval=AUTO_POST_INTERVAL_MIN * 60,
@@ -143,8 +151,11 @@ def main():
             chat_id=TELEGRAM_CHAT_ID,
             name="auto_post",
         )
+        logger.info("Auto-post every %d min -> %s", AUTO_POST_INTERVAL_MIN, TELEGRAM_CHAT_ID)
+    else:
+        logger.warning("Auto-post DISABLED (interval=%d, job_queue=%s)", AUTO_POST_INTERVAL_MIN, app.job_queue is not None)
 
-    print(f"Telegram bot started -> {TELEGRAM_CHAT_ID}")
+    logger.info("Telegram bot started -> %s", TELEGRAM_CHAT_ID)
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
