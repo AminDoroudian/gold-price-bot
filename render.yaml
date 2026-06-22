@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: gold-price-telegram-bot
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot_render.py
+    envVars:
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        value: "@talapric"
+      - key: AUTO_POST_INTERVAL_MIN
+        value: "10"
+      - key: PYTHON_VERSION
+        value: "3.11.8"

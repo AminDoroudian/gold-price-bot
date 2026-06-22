@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+import os
+import asyncio
+
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+)
+
+from scrapers import (
+    build_gold18_message_bale,
+    should_auto_post,
+    _jalali_str,
+    fetch_nobitex,
+    fetch_tabdeal,
+    _to_toman_str,
+    _price_indicator,
+)
+
+BALE_TOKEN = "1172203760:5jmgf6RVjmgRmeLTYHaRoNcvbXW5x_mrbv8"
+BALE_BASE_URL = "https://tapi.bale.ai/bot"
+BALE_CHAT_ID = os.environ.get("BALE_CHAT_ID", "4877417738")
+AUTO_POST_INTERVAL_MIN = int(os.environ.get("AUTO_POST_INTERVAL_MIN", "10"))
+
+
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (
+        "سلام!\n"
+        "به ربات قیمت طلا و سکه خوش آمدید.\n\n"
+        "دستورات:\n"
+        "/gold - قیمت طلای ۱۸ عیار\n"
+        "/usdt - قیمت تتر\n"
+        "/chatid - نمایش اطلاعات گفتگو\n\n"
+        "ربات هر ۱۰ دقیقه قیمت‌ها رو ارسال می‌کنه."
+    )
+    await update.message.reply_text(text)
+
+
+async def cmd_gold(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("در حال دریافت قیمت‌ها...")
+    loop = asyncio.get_running_loop()
+    text = await loop.run_in_executor(None, build_gold18_message_bale)
+    await update.message.reply_text(text)
+
+
+async def cmd_usdt(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("در حال دریافت قیمت تتر...")
+    loop = asyncio.get_running_loop()
+
+    def _build():
+        from datetime import datetime
+        now = datetime.now()
+        date_str = _jalali_str()
+        time_str = now.strftime("%H:%M:%S")
+        usdt_sources = [fetch_nobitex(), fetch_tabdeal()]
+        lines = [
+            f"قیمت تتر",
+            f"{date_str} - {time_str}",
+            "____________________",
+        ]
+        for src in usdt_sources:
+            price_str = _to_toman_str(src.get("price"))
+            if price_str:
+                ind = _price_indicator("usdt_" + src['name'], src.get("price"))
+                lines.append(f"{src['name']}: {price_str}{ind}")
+            else:
+                lines.append(f"{src['name']}: دریافت نشد")
+        return "\n".join(lines)
+
+    text = await loop.run_in_executor(None, _build)
+    await update.message.reply_text(text)
+
+
+async def cmd_chatid(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    await update.message.reply_text(f"chat_id: {chat.id}\ntype: {chat.type}")
+
+
+async def post_gold18(context: ContextTypes.DEFAULT_TYPE):
+    if not should_auto_post():
+        return
+    loop = asyncio.get_running_loop()
+    text = await loop.run_in_executor(None, build_gold18_message_bale)
+    try:
+        await context.bot.send_message(
+            chat_id=context.job.chat_id, text=text,
+        )
+    except Exception as exc:
+        print(f"Auto-post failed: {exc}")
+
+
+def main():
+    app = Application.builder().token(BALE_TOKEN).base_url(BALE_BASE_URL).build()
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("gold", cmd_gold))
+    app.add_handler(CommandHandler("usdt", cmd_usdt))
+    app.add_handler(CommandHandler("chatid", cmd_chatid))
+
+    if AUTO_POST_INTERVAL_MIN > 0:
+        app.job_queue.run_repeating(
+            post_gold18,
+            interval=AUTO_POST_INTERVAL_MIN * 60,
+            first=5,
+            chat_id=BALE_CHAT_ID,
+            name="auto_post",
+        )
+
+    print(f"Bale bot started -> {BALE_CHAT_ID}")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
